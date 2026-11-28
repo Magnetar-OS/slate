@@ -7,6 +7,7 @@ All notable user-facing changes to Slate. The format follows
 
 ### Changed
 
+- Rebuilt against the current COSMIC libraries (libcosmic `009fb9d`).
 - Built with Rust 1.100.1, now the minimum supported version (was 1.100.0).
 - Built on cosmic-pim 7 and jiff 1.0.3.
 

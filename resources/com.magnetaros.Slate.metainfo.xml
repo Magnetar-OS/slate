@@ -106,7 +106,7 @@
   </branding>
 
   <releases>
-    <release version="1.5.7" date="2026-11-20"> <!-- x-release-kit-version-date -->
+    <release version="1.5.8" date="2026-11-28"> <!-- x-release-kit-version-date -->
       <description>
         <p>The first release.</p>
         <ul>

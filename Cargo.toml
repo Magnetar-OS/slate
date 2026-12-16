@@ -28,17 +28,17 @@ publish = false
 # For local work against the sibling checkout, uncomment the
 # `[patch.crates-io]` block at the bottom of this file — do not reintroduce
 # paths here, or a release build would silently prefer the working tree.
-cosmic-pim-core = "7.0"
+cosmic-pim-core = "8.0"
 # Accounts, credentials, and the CalDAV sync cycle. Used by the daemon (which
 # runs sync on a timer) and by the app's settings UI.
-cosmic-pim-accounts = "7.0"
+cosmic-pim-accounts = "8.0"
 # Without the mail pass: Slate syncs calendars and address books only, and the
 # default feature would pull in the mail and OpenPGP stacks for nothing.
-cosmic-pim-sync = { version = "7.0", default-features = false }
+cosmic-pim-sync = { version = "8.0", default-features = false }
 # ICS feed subscriptions. Used directly by the daemon, which drives feed
 # refreshes on its sync tick — the account-based sync engine deliberately does
 # not schedule them, because a feed is a URL, not an account.
-cosmic-pim-caldav = "7.0"
+cosmic-pim-caldav = "8.0"
 
 # --- COSMIC / UI ---
 # Animated sidebar collapse and the icon-only rail — neither exists in
@@ -47,7 +47,7 @@ cosmic-pim-caldav = "7.0"
 # carrying a git dependency. That is not a state we can fix from here; it stays
 # a git dependency until pop-os publishes. Uncomment the [patch] at the bottom
 # of this file to build it from a local clone instead.
-cosmic-ext-widgets = { git = "https://github.com/Magnetar-OS/cosmic-ext-widgets.git", tag = "v1.3.3" }
+cosmic-ext-widgets = { git = "https://github.com/Magnetar-OS/cosmic-ext-widgets.git", tag = "v1.3.4" }
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
 i18n-embed-fl = "0.10"
 rust-embed = "8.14"
@@ -56,11 +56,11 @@ tokio = { version = "1.54", features = ["full"] }
 
 # --- time ---
 # chrono is the domain time type the model speaks.
-chrono = { version = "0.4.45", features = ["clock", "serde"] }
+chrono = { version = "0.4.46", features = ["clock", "serde"] }
 chrono-tz = "0.10.4"
 # jiff appears only at the libcosmic boundary — `widget::calendar` speaks
 # `jiff::civil::Date`. Kept in lockstep with the version libcosmic resolves.
-jiff = "1.0.3"
+jiff = "1.1.1"
 
 # iCalendar parsing, recurrence expansion, SQLite, and directory watching all
 # moved to cosmic-pim-core with the storage layer; the app reaches them through
@@ -70,11 +70,11 @@ jiff = "1.0.3"
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 notify-rust = { version = "4.19", default-features = false, features = ["z"] }
 # Already in the tree via notify-rust's zbus backend. Used directly so the app and
 # the reminder daemon can agree on which of them owns notifications.
-zbus = "6.5"
+zbus = "6.6"
 # `slate::launch` — the canonical launch path: each window the applet and the
 # launcher plugin open is its own unit of the user's systemd session, not a
 # child of whatever opened it. libcosmic's launcher crate, from the same

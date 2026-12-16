@@ -9,12 +9,11 @@ use crate::store::Store;
 use crate::ui::editor::{DateField, Editor, TzField};
 use crate::ui::{month::MonthView, sidebar::Sidebar, timegrid::TimeGrid};
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
-use cosmic::app::context_drawer;
 use cosmic::cosmic_config::{self, CosmicConfigEntry};
 use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, Wrapping};
 use cosmic::iced::{Alignment, Length, Subscription, futures};
 use cosmic::prelude::*;
-use cosmic::widget::{self, about::About, menu, nav_bar, segmented_button};
+use cosmic::widget::{self, ContextDrawer, about::About, menu, nav_bar, segmented_button};
 use cosmic_ext_widgets::{Mode as SidebarMode, SidebarState, header_button};
 use futures::SinkExt;
 use std::collections::{BTreeMap, HashMap};
@@ -107,14 +106,21 @@ pub struct AppModel {
     views: segmented_button::SingleSelectModel,
     mini: widget::calendar::CalendarModel,
     /// Expanded, rail, or hidden, and whether the element is still in the tree
-    /// while it slides out. libcosmic's own nav-bar state stays the master
-    /// switch for shown-at-all — it owns the narrow-window breakpoint — and
-    /// `sync_sidebar` folds it into this.
+    /// while it slides out. `sync_sidebar` folds the two flags below and the
+    /// width choice into this.
     sidebar: SidebarState,
     /// The width the user last chose while the sidebar was showing, so a
     /// narrow window hiding it and a wide one bringing it back does not also
     /// change its shape.
     sidebar_rail: bool,
+    /// Shown-at-all on a window wide enough to hold the sidebar beside the
+    /// calendar. The sidebar is drawn in `view`, not libcosmic's nav slot (see
+    /// `view`), so these replace libcosmic's own nav-bar flags, with the same
+    /// rules: a narrow window starts hidden, and opening the sidebar there
+    /// keeps it open once the window grows again.
+    sidebar_shown: bool,
+    /// Shown-at-all on a window libcosmic calls condensed.
+    sidebar_shown_condensed: bool,
 
     editor: Option<Editor>,
     new_calendar_name: Option<String>,
@@ -1092,6 +1098,8 @@ impl cosmic::Application for AppModel {
             mini: widget::calendar::CalendarModel::now(),
             sidebar: SidebarState::default(),
             sidebar_rail: false,
+            sidebar_shown: true,
+            sidebar_shown_condensed: false,
             editor: None,
             new_calendar_name: None,
             accounts_stamp: cosmic_pim_accounts::FileStamp::accounts_file(),
@@ -1158,6 +1166,8 @@ impl cosmic::Application for AppModel {
         }
 
         app.secondary_tz_input = app.config.secondary_timezone.clone();
+        // libcosmic starts its own nav bar shown; ours replaces it.
+        app.sync_sidebar();
         app.reload();
         app.reload_conflicts();
         let mut startup = vec![app.update_title(), Self::request_scroll()];
@@ -1231,10 +1241,9 @@ impl cosmic::Application for AppModel {
 
         let spacing = cosmic::theme::spacing();
 
-        // libcosmic only draws this itself for apps with a `nav_model`, and ours
-        // is `None` (see `nav_bar` below), so we place it. First in the row is
-        // where the stock one sits, and it drives libcosmic's own nav-bar state
-        // rather than a parallel flag of ours.
+        // libcosmic draws this itself only for a nav bar of its own, and ours
+        // is drawn in `view` (see `nav_model` below), so we place it. First in
+        // the row is where the stock one sits.
         let focused = self.header_focused();
         let nav_toggle = widget::nav_bar_toggle()
             .active(self.sidebar.mode() != SidebarMode::Hidden)
@@ -1336,41 +1345,17 @@ impl cosmic::Application for AppModel {
 
     fn nav_model(&self) -> Option<&nav_bar::Model> {
         // Calendars are a filter, not a set of pages, so the stock nav-bar model
-        // is the wrong shape for them. `nav_bar` below fills the slot instead,
-        // which is what gives us the toggle button and the correct chrome.
+        // is the wrong shape for them, and libcosmic's nav slot is capped at
+        // 280px beside the content — narrower than the mini month. With no
+        // model, `nav_bar_enabled` stays false and `nav_bar` empty: libcosmic
+        // draws neither a slot nor a header toggle of its own (ours cycles
+        // three widths, `header_start` above), and `view` draws the sidebar.
         None
     }
 
-    /// Puts our sidebar in libcosmic's nav-bar slot.
-    ///
-    /// Overriding this rather than `nav_model` keeps the desktop's nav-bar
-    /// styling and padding while letting the content be a mini month and a set
-    /// of visibility toggles — neither of which the single-select nav model can
-    /// express. The one thing it costs us is the header toggle button, which
-    /// libcosmic draws only for apps with a `nav_model`; `header_start` above
-    /// puts it back. Shown-at-all is still libcosmic's own state, so the
-    /// responsive behaviour comes with it; the width — full, rail, or on its
-    /// way to nothing — is ours, through `cosmic-ext-widgets`.
-    fn nav_bar(&self) -> Option<Element<'_, cosmic::Action<Self::Message>>> {
-        if self.fatal.is_some() {
-            return None;
-        }
-
-        let sidebar = Sidebar {
-            mini: &self.mini,
-            calendars: self.calendars(),
-            config: &self.config,
-            new_calendar_name: self.new_calendar_name.as_ref(),
-        };
-
-        self.sidebar
-            .view(sidebar.view(), sidebar.rail(), Message::SidebarClosed)
-            .map(|element| element.map(cosmic::Action::App))
-    }
-
     fn on_window_resize(&mut self, _id: cosmic::iced::window::Id, _width: f32, _height: f32) {
-        // Crossing libcosmic's condensed breakpoint flips its nav-bar state
-        // without a message of ours; this is where it tells us.
+        // Crossing libcosmic's condensed breakpoint happens without a message
+        // of ours; this is where it tells us.
         self.sync_sidebar();
     }
 
@@ -1528,23 +1513,18 @@ impl cosmic::Application for AppModel {
         Some(dialog.into())
     }
 
-    fn context_drawer(&self) -> Option<context_drawer::ContextDrawer<'_, Self::Message>> {
-        if !self.core.window.show_context {
-            return None;
-        }
-
-        Some(match self.context_page {
-            ContextPage::About => context_drawer::about(
-                &self.about,
-                |url| Message::LaunchUrl(url.to_string()),
+    fn context_drawer(&self) -> ContextDrawer<'_, Self::Message> {
+        match self.context_page {
+            ContextPage::About => widget::context_drawer(
+                widget::about(&self.about, |url| Message::LaunchUrl(url.to_string())),
                 Message::ToggleContextPage(ContextPage::About),
             ),
-            ContextPage::Settings => context_drawer::context_drawer(
+            ContextPage::Settings => widget::context_drawer(
                 self.settings_view(),
                 Message::ToggleContextPage(ContextPage::Settings),
             )
             .title(fl!("settings")),
-            ContextPage::TaskEditor => context_drawer::context_drawer(
+            ContextPage::TaskEditor => widget::context_drawer(
                 self.task_editor.as_ref().map_or_else(
                     || widget::text::body(String::new()).into(),
                     |editor| editor.view(self.store.as_ref().map_or(&[], Store::calendars)),
@@ -1555,7 +1535,7 @@ impl cosmic::Application for AppModel {
                 Some(editor) if editor.is_new() => fl!("new-task"),
                 _ => fl!("edit-task"),
             }),
-            ContextPage::Accounts => context_drawer::context_drawer(
+            ContextPage::Accounts => widget::context_drawer(
                 crate::ui::accounts::view(
                     crate::ui::accounts::Accounts {
                         list: self.accounts.as_ref().map_or(&[], |a| a.accounts()),
@@ -1582,13 +1562,13 @@ impl cosmic::Application for AppModel {
                     Some(editor) if editor.is_new() => fl!("new-event"),
                     _ => fl!("edit-event"),
                 };
-                context_drawer::context_drawer(
+                widget::context_drawer(
                     self.editor_view(),
                     Message::ToggleContextPage(ContextPage::Editor),
                 )
                 .title(title)
             }
-        })
+        }
     }
 
     fn view(&self) -> Element<'_, Self::Message> {
@@ -1615,8 +1595,21 @@ impl cosmic::Application for AppModel {
             .width(Length::Fill)
             .height(Length::Fill);
 
-        // The toaster overlays transient errors without stealing focus.
-        widget::toaster(&self.toasts, content)
+        // The toaster overlays transient errors without stealing focus. It
+        // wraps the calendar alone, so toasts stay centred on it.
+        let content = widget::toaster(&self.toasts, content);
+
+        // The sidebar leads the row here rather than filling libcosmic's nav
+        // slot, which caps whatever it holds at 280px on a wide window and so
+        // cut the mini month's last two columns off. libcosmic still pads the
+        // left of this view, as it pads the slot.
+        match self.sidebar_view() {
+            Some(sidebar) => widget::row::with_capacity(2)
+                .push(sidebar)
+                .push(content)
+                .into(),
+            None => content,
+        }
     }
 
     /// Handles being activated over D-Bus.
@@ -1717,8 +1710,8 @@ impl cosmic::Application for AppModel {
             self.export_choice = None;
         } else if self.scope_prompt.is_some() {
             self.scope_prompt = None;
-        } else if self.core.window.show_context {
-            self.core.window.show_context = false;
+        } else if self.core.show_context() {
+            self.core.set_show_context(false);
         } else if self.search_query.is_some() {
             self.search_query = None;
             self.search_results.clear();
@@ -1773,21 +1766,20 @@ impl cosmic::Application for AppModel {
 
             Message::ToggleContextPage(page) => {
                 if self.context_page == page {
-                    self.core.window.show_context = !self.core.window.show_context;
+                    self.core.toggle_show_context();
                 } else {
                     self.context_page = page;
-                    self.core.window.show_context = true;
+                    self.core.set_show_context(true);
                 }
             }
 
-            // libcosmic tracks the wide-window and narrow-window states
-            // separately, so that collapsing the sidebar to read a month on a
-            // small window does not lose the preference when the window grows
-            // again. Which one this press moves is therefore the same question
-            // the stock header toggle asks.
+            // The wide-window and narrow-window states are separate, as
+            // libcosmic keeps them for its own nav bar, so that collapsing the
+            // sidebar to read a month on a small window does not lose the
+            // preference when the window grows again.
             Message::ToggleSidebar => {
                 if self.core.is_condensed() {
-                    self.core.nav_bar_toggle_condensed();
+                    self.sidebar_shown_condensed = !self.sidebar_shown_condensed;
                 } else {
                     // One button, three widths: each press takes the sidebar
                     // a step narrower, and from nothing back to full.
@@ -1795,9 +1787,9 @@ impl cosmic::Application for AppModel {
                         SidebarMode::Expanded => self.sidebar_rail = true,
                         SidebarMode::Rail => {
                             self.sidebar_rail = false;
-                            self.core.nav_bar_set_toggled(false);
+                            self.sidebar_shown = false;
                         }
-                        SidebarMode::Hidden => self.core.nav_bar_set_toggled(true),
+                        SidebarMode::Hidden => self.sidebar_shown = true,
                     }
                 }
                 self.sync_sidebar();
@@ -1905,7 +1897,7 @@ impl cosmic::Application for AppModel {
                     &self.config,
                 ));
                 self.context_page = ContextPage::TaskEditor;
-                self.core.window.show_context = true;
+                self.core.set_show_context(true);
             }
 
             Message::TaskEditorSummary(v) => self.with_task_editor(|e| e.summary = v),
@@ -2300,7 +2292,7 @@ impl cosmic::Application for AppModel {
                             });
                         self.editor = Some(editor.showing_alarms(&alarms, local, &self.config));
                         self.context_page = ContextPage::Editor;
-                        self.core.window.show_context = true;
+                        self.core.set_show_context(true);
                     }
                     Ok(None) => tracing::warn!(uid, "event vanished before it could be opened"),
                     Err(why) => return self.toast_error(&why.to_string()),
@@ -2494,7 +2486,7 @@ impl cosmic::Application for AppModel {
 
             Message::EditorCancel => {
                 self.editor = None;
-                self.core.window.show_context = false;
+                self.core.set_show_context(false);
             }
 
             Message::EditorDelete => return self.delete_editor(),
@@ -2970,7 +2962,7 @@ impl AppModel {
                 }));
                 self.journal_finish(journal);
                 self.task_editor = None;
-                self.core.window.show_context = false;
+                self.core.set_show_context(false);
                 self.reload_tasks();
                 self.report_unqueued(queued)
             }
@@ -3009,7 +3001,7 @@ impl AppModel {
                     after: None,
                 }]);
                 self.task_editor = None;
-                self.core.window.show_context = false;
+                self.core.set_show_context(false);
                 self.reload_tasks();
                 self.report_unqueued(queued)
             }
@@ -3286,7 +3278,9 @@ impl AppModel {
     fn editor_view(&self) -> Element<'_, Message> {
         match &self.editor {
             Some(editor) => editor.view(self.calendars(), &self.config),
-            None => widget::text::body(fl!("no-events-range")).into(),
+            // Only while the drawer slides closed: every close clears the
+            // editor in the same step, and libcosmic still draws the drawer.
+            None => widget::text::body(String::new()).into(),
         }
     }
 
@@ -4694,7 +4688,7 @@ impl AppModel {
         self.editor = Some(editor);
         if needs_drawer {
             self.context_page = ContextPage::Editor;
-            self.core.window.show_context = true;
+            self.core.set_show_context(true);
             return Task::none();
         }
         self.save_editor()
@@ -4830,7 +4824,7 @@ impl AppModel {
         let duration = self.config.duration_for(&calendar);
         self.editor = Some(Editor::new(calendar, start, false, duration));
         self.context_page = ContextPage::Editor;
-        self.core.window.show_context = true;
+        self.core.set_show_context(true);
         Task::none()
     }
 
@@ -4895,7 +4889,7 @@ impl AppModel {
             Ok((Ok(()), queued)) => {
                 self.journal_finish(journal);
                 self.editor = None;
-                self.core.window.show_context = false;
+                self.core.set_show_context(false);
                 self.reload();
                 self.report_unqueued(queued)
             }
@@ -5010,7 +5004,7 @@ impl AppModel {
             Ok((Ok(()), queued)) => {
                 self.journal_finish(journal);
                 self.editor = None;
-                self.core.window.show_context = false;
+                self.core.set_show_context(false);
                 self.reload();
                 self.report_unqueued(queued)
             }
@@ -5138,7 +5132,7 @@ impl AppModel {
         match result {
             Ok(()) => {
                 self.editor = None;
-                self.core.window.show_context = false;
+                self.core.set_show_context(false);
                 self.report_unqueued(queued)
             }
             Err(why) => self.report_failed(&format!("{}: {why}", fl!("error-save-event")), queued),
@@ -5175,7 +5169,7 @@ impl AppModel {
             Ok((Ok(()), queued)) => {
                 self.journal_finish(journal);
                 self.editor = None;
-                self.core.window.show_context = false;
+                self.core.set_show_context(false);
                 self.reload();
                 self.report_unqueued(queued)
             }
@@ -5230,7 +5224,7 @@ impl AppModel {
             Ok((Ok(()), queued)) => {
                 self.journal_finish(journal);
                 self.editor = None;
-                self.core.window.show_context = false;
+                self.core.set_show_context(false);
                 self.reload();
                 self.report_unqueued(queued)
             }
@@ -5378,7 +5372,18 @@ impl AppModel {
     /// choice into the sidebar's mode. Idempotent; called wherever either
     /// input can change.
     fn sync_sidebar(&mut self) {
-        let mode = if !self.core.nav_bar_active() {
+        // libcosmic's nav bar must stay off, or it pads an empty slot beside
+        // ours. It starts shown, and widening a window it opened while narrow
+        // shows it again, so this is re-asserted on every call.
+        if self.core.nav_bar_active() {
+            self.core.nav_bar_set_toggled(false);
+        }
+        let shown = sidebar_shown(
+            self.core.is_condensed(),
+            &mut self.sidebar_shown,
+            &mut self.sidebar_shown_condensed,
+        );
+        let mode = if !shown {
             SidebarMode::Hidden
         } else if self.sidebar_rail {
             SidebarMode::Rail
@@ -5386,6 +5391,45 @@ impl AppModel {
             SidebarMode::Expanded
         };
         self.sidebar.set_mode(mode);
+    }
+
+    /// The sidebar at its current width, or `None` once it has slid away.
+    ///
+    /// Each width carries the gap libcosmic's nav slot used to put around it
+    /// — 8px to the calendar (the window border's width on a narrow window)
+    /// and the border's width below — so the gap slides with the sidebar.
+    /// libcosmic pads the left of the whole view by the border's width.
+    fn sidebar_view(&self) -> Option<Element<'_, Message>> {
+        if self.fatal.is_some() {
+            return None;
+        }
+
+        let window = &self.core.window;
+        let border =
+            f32::from(
+                window
+                    .border_padding
+                    .unwrap_or(if window.is_maximized { 8 } else { 7 }),
+            );
+        let gap = cosmic::iced::Padding::ZERO
+            .right(if self.core.is_condensed() {
+                border
+            } else {
+                8.0
+            })
+            .bottom(border);
+        let sidebar = Sidebar {
+            mini: &self.mini,
+            calendars: self.calendars(),
+            config: &self.config,
+            new_calendar_name: self.new_calendar_name.as_ref(),
+        };
+
+        self.sidebar.view(
+            widget::container(sidebar.view()).padding(gap),
+            widget::container(sidebar.rail()).padding(gap),
+            Message::SidebarClosed,
+        )
     }
 
     fn persist_config(&mut self) {
@@ -5967,9 +6011,53 @@ fn has_new_account(known: &[String], accounts: &[cosmic_pim_accounts::Account]) 
     accounts.iter().any(|account| !known.contains(&account.id))
 }
 
+/// Whether the sidebar shows, from the wide-window and narrow-window flags.
+///
+/// libcosmic's rule for its own nav bar: opened on a narrow window, the
+/// sidebar stays open as the window grows; a window turning narrow starts
+/// with it hidden. Moving the narrow flag into the wide one whenever the
+/// window is wide gives both.
+fn sidebar_shown(condensed: bool, wide: &mut bool, narrow: &mut bool) -> bool {
+    if condensed {
+        return *narrow;
+    }
+    if std::mem::take(narrow) {
+        *wide = true;
+    }
+    *wide
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_narrow_window_starts_with_the_sidebar_hidden() {
+        let (mut wide, mut narrow) = (true, false);
+        assert!(sidebar_shown(false, &mut wide, &mut narrow));
+        assert!(!sidebar_shown(true, &mut wide, &mut narrow));
+        // Back to wide: the wide choice was never touched.
+        assert!(sidebar_shown(false, &mut wide, &mut narrow));
+    }
+
+    #[test]
+    fn a_sidebar_opened_on_a_narrow_window_stays_open_as_it_grows() {
+        let (mut wide, mut narrow) = (false, false);
+        assert!(!sidebar_shown(true, &mut wide, &mut narrow));
+        narrow = true;
+        assert!(sidebar_shown(true, &mut wide, &mut narrow));
+        assert!(sidebar_shown(false, &mut wide, &mut narrow));
+        assert!(wide && !narrow);
+        // Narrow again: hidden, as on any window turning narrow.
+        assert!(!sidebar_shown(true, &mut wide, &mut narrow));
+    }
+
+    #[test]
+    fn hiding_on_a_wide_window_survives_a_narrow_spell() {
+        let (mut wide, mut narrow) = (false, false);
+        assert!(!sidebar_shown(true, &mut wide, &mut narrow));
+        assert!(!sidebar_shown(false, &mut wide, &mut narrow));
+    }
 
     fn day(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()

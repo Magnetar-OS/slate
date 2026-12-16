@@ -28,8 +28,8 @@ impl<'a> Sidebar<'a> {
     pub fn view(&self) -> Element<'a, Message> {
         let spacing = cosmic::theme::spacing();
 
-        // Rendered into libcosmic's nav-bar slot, so it wears the desktop's own
-        // nav-bar surface — same background, corner radii, and blur behaviour as
+        // Drawn where libcosmic's nav bar would sit, so it wears the desktop's
+        // own nav-bar surface — same background, corner radii, and blur behaviour as
         // the sidebar in cosmic-files or cosmic-settings.
         // Scrollable, because the mini month alone is over 300px tall and the
         // window may be 560: without this the calendar list — and with it

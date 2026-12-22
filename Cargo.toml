@@ -52,7 +52,7 @@ i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester
 i18n-embed-fl = "0.10"
 rust-embed = "8.14"
 open = "5.4"
-tokio = { version = "1.54", features = ["full"] }
+tokio = { version = "1.55", features = ["full"] }
 
 # --- time ---
 # chrono is the domain time type the model speaks.
@@ -74,7 +74,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 notify-rust = { version = "4.19", default-features = false, features = ["z"] }
 # Already in the tree via notify-rust's zbus backend. Used directly so the app and
 # the reminder daemon can agree on which of them owns notifications.
-zbus = "6.6"
+zbus = "6.8"
 # `slate::launch` — the canonical launch path: each window the applet and the
 # launcher plugin open is its own unit of the user's systemd session, not a
 # child of whatever opened it. libcosmic's launcher crate, from the same

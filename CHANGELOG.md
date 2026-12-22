@@ -7,6 +7,7 @@ All notable user-facing changes to Slate. The format follows
 
 ### Changed
 
+- Rebuilt against the current COSMIC libraries (libcosmic `19129b6`).
 - Built on cosmic-pim 8, jiff 1.1.1 (as libcosmic's calendar now is),
   zbus 6.8 and cosmic-ext-widgets 1.3.4.
 

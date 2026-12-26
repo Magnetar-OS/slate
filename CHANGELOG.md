@@ -5,6 +5,11 @@ All notable user-facing changes to Slate. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Built with Rust 1.101.0, now the minimum supported version (was 1.100.1).
+- Built on zbus 6.9, cosmic-pim 8.0.2 and cosmic-ext-widgets 1.3.5.
+
 ## [1.5.9] - 2026-12-22
 
 ### Changed
